@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS Customers (
     first_name TEXT NOT NULL,
     last_name TEXT NOT NULL,
     dob DATE,
-    ssn TEXT NOT NULL, 
+    ssn TEXT UNIQUE NOT NULL, 
     email TEXT NOT NULL,
     phone_number TEXT NOT NULL,
     street TEXT NOT NULL,
@@ -83,3 +83,23 @@ CREATE TABLE IF NOT EXISTS Transactions (
 );
 
 PRAGMA foreign_keys = ON;
+
+--indexes
+
+CREATE UNIQUE INDEX idx_unique_ssn on Customers(ssn);
+
+-- dashboard: speeds up transactions for accounts and sorting
+CREATE INDEX idx_tx_from_time ON Transactions(from_account, tx_time DESC);
+CREATE INDEX idx_tx_to_time ON Transactions(to_account, tx_time DESC);
+
+-- user accounts fetching
+CREATE INDEX idx_accounts_customer ON Accounts(customer_id);
+
+-- authorisation: join between Login and Customers
+CREATE INDEX idx_customers_username ON Customers(username);
+
+-- speeds up checks for an account's card during transfers and displays
+CREATE INDEX idx_cards_account ON Cards(account_number);
+
+-- registration: checking for duplicate emails during registration
+CREATE INDEX idx_customers_email ON Customers(email);
