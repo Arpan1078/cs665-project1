@@ -83,7 +83,7 @@ def register():
         return jsonify({"success": False, "message": "Passwords don't match"}), 400
     
     #validating email
-    if not re.match("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$", email):
+    if not re.match(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$", email):
         return jsonify({"success": False, "message": "Invalid email"}), 400
     
     phone= phone.replace(' ','').replace('-', '').replace('.','')
@@ -115,7 +115,7 @@ def register():
     if len(state) != 2 or not state.isalpha():
         return jsonify({"success": False, "message": "Invalid state abbreviation in address"}), 400
     
-    if not re.match("^[0-9]{5}(-[0-9]{4})?$", zipcode):
+    if not re.match(r"^[0-9]{5}(-[0-9]{4})?$", zipcode):
         return jsonify({"success": False, "message": "Invalid ZIP Code"}), 400
     if '-' in zipcode:
         zipcode=zipcode.split('-')[0] #these ZIP+4 codes aren't stored since they'd cause redundancies in ZipCodes table
@@ -136,9 +136,9 @@ def register():
         
         #creating bank account
         cursor.execute("""INSERT INTO Customers
-        (first_name, last_name, dob, ssn, email, phone_number, street, apt, zip_code, banker_id)
-                       VALUES (?,?,?,?,?,?,?,?,?,?)""", 
-                       (first_name, last_name, dob, ssn, email, phone, street, apt, zipcode, banker_id))
+        (first_name, last_name, dob, ssn, email, phone_number, street, apt, zip_code, banker_id, username)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?)""", 
+                       (first_name, last_name, dob, ssn, email, phone, street, apt, zipcode, banker_id, username))
         
         
         conn.commit()
@@ -177,7 +177,6 @@ def logout():
 def open_account():
     username = session.get("user_id")
     data = request.get_json()
-    initial_deposit = float(data.get("initial_deposit") or 0) #allowing 0$ initial deposits
     request_card = data.get("request_card")
 
     conn = db_connection()
@@ -199,7 +198,7 @@ def open_account():
         cursor.execute("""INSERT INTO Accounts 
                        (account_number, customer_id, opening_date, balance, status)
                        VALUES (?, ?, datetime('now'), ?, 'open')""", 
-                       (new_acc, customer_id, initial_deposit))
+                       (new_acc, customer_id, 0))
 
         #generate card if selected
         if request_card:
@@ -272,7 +271,7 @@ def update_profile():
     if not all([first_name, last_name, email, phone, street, zipcode, city, state]): #apt optional
         return jsonify({"success": False, "message": "Missing required fields"}), 400
     
-    if  not re.match("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$", email):
+    if  not re.match(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$", email):
         return jsonify({"success": False, "message": "Invalid email"}), 400
     
     phone= phone.replace(' ','').replace('-', '').replace('.','')
@@ -288,7 +287,7 @@ def update_profile():
     if len(state) != 2 or not state.isalpha():
         return jsonify({"success": False, "message": "Invalid state abbreviation in address"}), 400
     
-    if not re.match("^[0-9]{5}(-[0-9]{4})?$", zipcode):
+    if not re.match(r"^[0-9]{5}(-[0-9]{4})?$", zipcode):
         return jsonify({"success": False, "message": "Invalid ZIP Code"}), 400
     if '-' in zipcode:
         zipcode=zipcode.split('-')[0]
@@ -303,7 +302,6 @@ def update_profile():
         cursor.execute("UPDATE ZipCodes SET city = ?, state = ? WHERE zip_code = ?", (city, state, zipcode))
         
     try:
-        cursor.execute("BEGIN TRANSACTION")
         cursor.execute("""
             UPDATE Customers SET first_name=?, last_name =?, email=?, phone_number=?, street=?, apt=?, zip_code=?
             WHERE username=?""", 
@@ -400,22 +398,27 @@ def transfer():
         cursor.execute("BEGIN TRANSACTION")
 
         if type == "transfer": #in between accounts
-            source = cursor.execute("SELECT balance FROM Accounts WHERE account_number = ?",
-                                    (internal_acct,)).fetchone()
-            if not source:
-                raise ValueError("Specified account doesn't exist")
-            if source["balance"] < amt:
-                raise ValueError("Insufficient balance")
+            if str(internal_acct) == str(target_acct):
+                raise ValueError("Cannot transfer to the same account")
+            try:
+                source = cursor.execute("SELECT balance FROM Accounts WHERE account_number = ?",
+                                        (internal_acct,)).fetchone()
+                if not source:
+                    raise ValueError("Specified account doesn't exist")
+                if source["balance"] < amt:
+                    raise ValueError("Insufficient balance")
 
-            dst = cursor.execute("SELECT * FROM Accounts where account_number = ?", (target_acct,)).fetchone()
-            if not dst:
-                raise ValueError("Destination account doesn't exist")
+                dst = cursor.execute("SELECT * FROM Accounts where account_number = ?", (target_acct,)).fetchone()
+                if not dst:
+                    raise ValueError("Destination account doesn't exist")
 
-            cursor.execute("UPDATE Accounts SET balance = balance - ? WHERE account_number = ?", (amt, internal_acct))
-            cursor.execute("UPDATE Accounts SET balance = balance + ? WHERE account_number = ?", (amt, target_acct))
-            cursor.execute("""INSERT INTO Transactions (from_account, to_account, amount, tx_time, status, description)
-                           VALUES (?,?,?,datetime('now'),'Successful',?)""", (internal_acct, target_acct, amt, desc))
-
+                cursor.execute("UPDATE Accounts SET balance = balance - ? WHERE account_number = ?", (amt, internal_acct))
+                cursor.execute("UPDATE Accounts SET balance = balance + ? WHERE account_number = ?", (amt, target_acct))
+                cursor.execute("""INSERT INTO Transactions (from_account, to_account, amount, tx_time, status, description)
+                            VALUES (?,?,?,datetime('now'),'Successful',?)""", (internal_acct, target_acct, amt, desc))
+            except Exception as ex:
+                return jsonify({"success": False, "message":str(ex)}), 400
+                
         elif type == "deposit": #from external account to internal account
             cursor.execute("UPDATE Accounts SET balance = balance + ? WHERE account_number = ?", (amt, internal_acct))
             cursor.execute("""INSERT INTO Transactions (from_account, to_account, amount, tx_time, status, description)
@@ -432,7 +435,7 @@ def transfer():
             cursor.execute("UPDATE Accounts SET balance = balance - ? WHERE account_number = ?", (amt, internal_acct))
             cursor.execute("""INSERT INTO Transactions (from_account, to_account, tx_time, amount, status, description)
                            VALUES (?,NULL,datetime('now'),?,'Successful',?)""",
-                            (internal_acct, amt, f"Withdrawal from {method} ending in {ext_number[-4:]}"))
+                            (internal_acct, amt, f"Withdrawal to {method} ending in {ext_number[-4:]}"))
 
         else:
             raise ValueError("Invalid transaction type")
